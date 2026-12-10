@@ -125,6 +125,14 @@ fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
+/// Whether sysinfo can read the CPU load. It reads the PDH "Processor" counters; where Windows
+/// lacks that object (it can be missing while "Processor Information" works), every
+/// `refresh_cpu_usage` rebuilds sysinfo's query and re-enumerates all PDH objects, which costs
+/// seconds of CPU per call and still reads 0.
+fn cpu_load_readable() -> bool {
+    Pdh::new().and_then(|q| q.add(r"\Processor(_Total)\% Idle Time")).is_some()
+}
+
 fn visible(app: &AppHandle, label: &str) -> bool {
     app.get_webview_window(label)
         .map(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false))
@@ -209,6 +217,7 @@ fn run(app: AppHandle, shared: Arc<Shared>, rx: mpsc::Receiver<()>) {
     let base_mhz = sys.cpus().first().map(|c| c.frequency() as u32).unwrap_or(0);
     let cpu_name = sys.cpus().first().map(|c| c.brand().trim().to_string()).unwrap_or_default();
     let physical = sys.physical_core_count().unwrap_or(0);
+    let cpu_load = cpu_load_readable();
 
     let gpu = GpuReader::new();
     let perf = Pdh::new();
@@ -234,7 +243,9 @@ fn run(app: AppHandle, shared: Arc<Shared>, rx: mpsc::Receiver<()>) {
         let settings = shared.settings.lock().clone();
         tick = tick.wrapping_add(1);
 
-        sys.refresh_cpu_usage();
+        if cpu_load {
+            sys.refresh_cpu_usage();
+        }
         sys.refresh_memory();
         let threads = sys.cpus().len().max(1);
 
