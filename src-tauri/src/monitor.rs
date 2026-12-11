@@ -133,6 +133,55 @@ fn cpu_load_readable() -> bool {
     Pdh::new().and_then(|q| q.add(r"\Processor(_Total)\% Idle Time")).is_some()
 }
 
+/// Where the power estimate takes the CPU load from, decided once at start.
+enum CpuLoad {
+    /// sysinfo reads the PDH "Processor" counters.
+    Sysinfo,
+    /// "Processor" is missing: "\Processor Information(_Total)\% Processor Time", in a query of its own.
+    ProcessorTime(Pdh, isize),
+    /// Neither can be read: the load stays 0.
+    Unknown,
+}
+
+impl CpuLoad {
+    fn open(sysinfo_readable: bool) -> Self {
+        if sysinfo_readable {
+            return Self::Sysinfo;
+        }
+        let query = Pdh::new().and_then(|q| {
+            let c = q.add(r"\Processor Information(_Total)\% Processor Time")?;
+            // The first sample only starts the counter: each reading is the load since the one before.
+            q.collect();
+            Some((q, c))
+        });
+        match query {
+            Some((q, c)) => Self::ProcessorTime(q, c),
+            None => Self::Unknown,
+        }
+    }
+
+    /// Takes a reading and returns the CPU load in percent (0 to 100) for the power estimate.
+    /// Where sysinfo reads the load, that is `sysinfo_pct`, as is.
+    fn percent(&self, sysinfo_pct: f32) -> f32 {
+        match self {
+            Self::Sysinfo => sysinfo_pct,
+            Self::ProcessorTime(q, c) => {
+                q.collect();
+                percent_of(q.value(*c))
+            }
+            Self::Unknown => 0.0,
+        }
+    }
+}
+
+/// A "% Processor Time" reading as a load in percent, from 0 to 100. A failed reading is 0.
+fn percent_of(pct: Option<f64>) -> f32 {
+    match pct {
+        Some(v) if v.is_finite() => (v / 100.0).clamp(0.0, 1.0) as f32 * 100.0,
+        _ => 0.0,
+    }
+}
+
 fn visible(app: &AppHandle, label: &str) -> bool {
     app.get_webview_window(label)
         .map(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false))
@@ -217,7 +266,7 @@ fn run(app: AppHandle, shared: Arc<Shared>, rx: mpsc::Receiver<()>) {
     let base_mhz = sys.cpus().first().map(|c| c.frequency() as u32).unwrap_or(0);
     let cpu_name = sys.cpus().first().map(|c| c.brand().trim().to_string()).unwrap_or_default();
     let physical = sys.physical_core_count().unwrap_or(0);
-    let cpu_load = cpu_load_readable();
+    let load = CpuLoad::open(cpu_load_readable());
 
     let gpu = GpuReader::new();
     let perf = Pdh::new();
@@ -243,7 +292,7 @@ fn run(app: AppHandle, shared: Arc<Shared>, rx: mpsc::Receiver<()>) {
         let settings = shared.settings.lock().clone();
         tick = tick.wrapping_add(1);
 
-        if cpu_load {
+        if matches!(load, CpuLoad::Sysinfo) {
             sys.refresh_cpu_usage();
         }
         sys.refresh_memory();
@@ -397,7 +446,7 @@ fn run(app: AppHandle, shared: Arc<Shared>, rx: mpsc::Receiver<()>) {
         let (cpu_w, cpu_measured) = match cpu.power {
             Some(w) => (w, true),
             // No sensor: idle around 25 W, roughly 1.6 W per % of load on a 16-core Ryzen.
-            None => (25.0 + cpu.usage * 1.6, false),
+            None => (25.0 + load.percent(cpu.usage) * 1.6, false),
         };
         let gpu_w: f32 = gpus.iter().filter_map(|g| g.power).sum();
         let eff = settings.psu_eff.clamp(0.5, 1.0) as f32;
@@ -419,5 +468,59 @@ fn run(app: AppHandle, shared: Arc<Shared>, rx: mpsc::Receiver<()>) {
         let wait = if any_window { settings.interval_ms.clamp(250, 5000) } else { settings.interval_ms.max(2000) };
         let _ = rx.recv_timeout(Duration::from_millis(wait));
         while rx.try_recv().is_ok() {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[test]
+    fn a_processor_time_reading_becomes_a_percent_from_0_to_100() {
+        assert!((percent_of(Some(42.5)) - 42.5).abs() < 1e-4);
+        assert_eq!(percent_of(Some(0.0)), 0.0);
+        assert_eq!(percent_of(Some(100.0)), 100.0);
+        // PDH_FMT_NOCAP100 lets a rate go past 100: the load stops at 100.
+        assert_eq!(percent_of(Some(150.0)), 100.0);
+        assert_eq!(percent_of(Some(-3.0)), 0.0);
+        assert_eq!(percent_of(Some(f64::NAN)), 0.0);
+        assert_eq!(percent_of(Some(f64::INFINITY)), 0.0);
+        assert_eq!(percent_of(None), 0.0);
+    }
+
+    #[test]
+    fn sysinfo_load_is_used_as_is_where_it_reads_the_processor_counters() {
+        let load = CpuLoad::open(true);
+        assert!(matches!(load, CpuLoad::Sysinfo));
+        assert_eq!(load.percent(37.5), 37.5);
+        assert_eq!(CpuLoad::Unknown.percent(37.5), 0.0);
+    }
+
+    /// Live: reads the PDH counters of this PC. `cargo test -- --ignored processor_information`
+    #[test]
+    #[ignore]
+    fn processor_information_gives_the_load_where_processor_is_missing() {
+        let load = CpuLoad::open(false);
+        assert!(matches!(load, CpuLoad::ProcessorTime(..)), r"no \Processor Information(_Total)\% Processor Time");
+        // Two busy threads for half a second: the load since the first sample is above 0.
+        let stop = Arc::new(AtomicBool::new(false));
+        let busy: Vec<_> = (0..2)
+            .map(|_| {
+                let stop = stop.clone();
+                std::thread::spawn(move || {
+                    while !stop.load(Ordering::Relaxed) {
+                        std::hint::spin_loop();
+                    }
+                })
+            })
+            .collect();
+        std::thread::sleep(Duration::from_millis(500));
+        let pct = load.percent(0.0);
+        stop.store(true, Ordering::Relaxed);
+        for b in busy {
+            b.join().unwrap();
+        }
+        assert!(pct > 0.0 && pct <= 100.0, "{pct}");
     }
 }
