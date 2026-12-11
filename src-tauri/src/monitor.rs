@@ -15,7 +15,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use crate::categories::{self, Category};
 use crate::gpu::{GpuReader, Pdh};
 use crate::state::Shared;
-use crate::energy::{Power, Share};
+use crate::energy::{app_loads, Power, Share};
 use crate::{cputemp, tray};
 
 #[derive(Serialize, Clone, Default)]
@@ -298,6 +298,8 @@ fn run(app: AppHandle, shared: Arc<Shared>, rx: mpsc::Receiver<()>) {
             cache.retain(|pid, _| sys.process(*pid).is_some());
             let cats = shared.categories.lock().clone();
             let mut by_cat: HashMap<String, Group> = HashMap::new();
+            // (process name, CPU %, GPU %) of every process, for the energy of each app.
+            let mut loads: Vec<(String, f32, f32)> = Vec::new();
             let pids: Vec<Pid> = sys.processes().keys().copied().collect();
             for pid in pids {
                 if pid.as_u32() == 0 {
@@ -313,6 +315,7 @@ fn run(app: AppHandle, shared: Arc<Shared>, rx: mpsc::Receiver<()>) {
                 e.gpu += g;
                 e.vram += vram;
                 e.count += 1;
+                loads.push((p.name().to_string_lossy().into_owned(), cpu, g));
                 if detail {
                     procs.push(Proc {
                         pid: pid.as_u32(),
@@ -331,6 +334,7 @@ fn run(app: AppHandle, shared: Arc<Shared>, rx: mpsc::Receiver<()>) {
             groups.iter_mut().for_each(|g| g.gpu = g.gpu.min(100.0));
             groups.sort_by(|a, b| (b.cpu + b.gpu).total_cmp(&(a.cpu + a.gpu)));
             last_groups = groups;
+            shared.energy.lock().set_app_loads(app_loads(loads));
         }
         let groups = last_groups.clone();
 
