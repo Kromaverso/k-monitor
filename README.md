@@ -124,6 +124,7 @@ To add a language, add a dictionary to [`src/locales.ts`](src/locales.ts) keyed 
  │   └─ categories ......... name / path rules, helpers inherit their parent │
  │                                                                           │
  │  energy.json ◀─ Wh per hour, per day and per category                     │
+ │  apps-YYYY-MM.json ◀─ Wh per app and hour, one file per month             │
  │  tray icon   ◀─ live bars          windows ◀─ events ─▶ React UI          │
  │  127.0.0.1:47615 ─▶ Stream Deck plugin                                    │
  └───────────────────────────────────────────────────────────────────────────┘
@@ -170,7 +171,7 @@ Supported: AMD Ryzen, Zen 1 to Zen 5. Everything else in kMonitor works without 
 - **What's estimated:** the CPU without PawnIO, and the rest of the PC (motherboard, memory, disks, fans) as a fixed wattage. Everything is converted to power at the wall with your PSU efficiency, plus your displays if you add them.
 - **By category:** CPU energy goes to categories by their share of CPU load, GPU energy by their share of GPU load. What no app uses (idle, motherboard, displays) is the **PC baseline**.
 - **Tariff:** comes set for São Paulo (Enel SP, B1 residential, ANEEL REH 3.596/2026) with the monthly tariff flag and taxes, and every value is editable.
-- **Storage:** `%APPDATA%\com.kromaverso.kmonitor\energy.json`, every hour kept (about 1 MB a year). **Export spreadsheet** writes three CSVs to `Documents\kMonitor`.
+- **Storage:** `%APPDATA%\com.kromaverso.kmonitor\energy.json`, every hour kept (about 1 MB a year). Each app's energy per hour goes to one file per month in the same folder, `apps-YYYY-MM.json`. **Export spreadsheet** writes three CSVs to `Documents\kMonitor`.
 
 ## Stream Deck
 

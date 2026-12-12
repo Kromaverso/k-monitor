@@ -52,7 +52,7 @@ Por segurança, essa tarefa só roda o kMonitor instalado em `Arquivos de Progra
 
 ## Onde ficam os dados
 
-Tudo fica no seu PC, em `%APPDATA%\com.kromaverso.kmonitor`: configurações, categorias, specs e o histórico de energia (`energy.json`, hora a hora, cerca de 1 MB por ano). Nada é enviado para a internet. A API local do Stream Deck só responde a programas deste PC e recusa pedidos de navegadores.
+Tudo fica no seu PC, em `%APPDATA%\com.kromaverso.kmonitor`: configurações, categorias, specs, o histórico de energia (`energy.json`, hora a hora, cerca de 1 MB por ano) e a energia de cada app por hora, num arquivo por mês na mesma pasta (`apps-YYYY-MM.json`). Nada é enviado para a internet. A API local do Stream Deck só responde a programas deste PC e recusa pedidos de navegadores.
 
 Os detalhes técnicos (como a energia é dividida, a API local, a estrutura do código) estão no [README em inglês](README.md).
 
